@@ -1,0 +1,459 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Streamread</title>
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+<style>
+  :root{
+    --bg:#14161B;
+    --stage:#0E0F13;
+    --panel:#1C1F26;
+    --panel-2:#22262F;
+    --line:#2A2F39;
+    --ink:#F4F2EC;
+    --muted:#7D828C;
+    --muted-2:#AAB0BA;
+    --pivot:#F0443E;      /* focal marker — functional, marks the eye's fixation point */
+    --lamp:#E0A84E;       /* warm interactive accent — the "reading lamp" */
+    --lamp-dim:#8a6a2e;
+    --font-read:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    --font-mono:ui-monospace,"SF Mono","Cascadia Mono","Roboto Mono",Menlo,Consolas,monospace;
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;height:100%}
+  body{
+    background:var(--bg);
+    color:var(--ink);
+    font-family:var(--font-read);
+    display:flex;justify-content:center;
+    padding:14px;
+    line-height:1.5;
+  }
+  .app{width:100%;max-width:640px;display:flex;flex-direction:column;gap:14px}
+
+  /* Header */
+  header{display:flex;align-items:baseline;justify-content:space-between;gap:12px}
+  .wordmark{font-family:var(--font-mono);font-size:.82rem;letter-spacing:.32em;color:var(--muted-2);text-transform:uppercase}
+  .readout{font-family:var(--font-mono);font-size:.72rem;color:var(--muted);letter-spacing:.06em}
+
+  /* Reading stage — the signature element */
+  .stage{
+    position:relative;
+    background:var(--stage);
+    border:1px solid var(--line);
+    border-radius:16px;
+    min-height:40vh;
+    display:flex;align-items:center;justify-content:center;
+    overflow:hidden;
+    box-shadow:inset 0 0 60px rgba(0,0,0,.5);
+  }
+  /* focal fixation ticks, pinned to horizontal centre */
+  .focal{position:absolute;left:50%;top:0;bottom:0;width:0;pointer-events:none}
+  .focal::before,.focal::after{
+    content:"";position:absolute;left:0;transform:translateX(-50%);
+    width:2px;background:var(--pivot);opacity:.5;border-radius:2px;
+  }
+  .focal::before{top:16px;height:16px}
+  .focal::after{bottom:16px;height:16px}
+
+  .word{
+    display:grid;grid-template-columns:1fr auto 1fr;align-items:baseline;
+    width:100%;padding:0 6%;
+    font-weight:600;letter-spacing:.4px;
+    font-size:clamp(2.1rem,11vw,4.3rem);
+    user-select:none;
+  }
+  .word .before{text-align:right;color:var(--ink)}
+  .word .pivot{text-align:center;color:var(--pivot);padding:0 1px}
+  .word .after{text-align:left;color:var(--ink)}
+  .word[hidden]{display:none}
+
+  .prompt{padding:0 24px;text-align:center;color:var(--muted);max-width:340px}
+  .prompt b{color:var(--muted-2);font-weight:600}
+  .prompt[hidden]{display:none}
+
+  /* Progress */
+  .progress{height:6px;background:var(--panel);border-radius:99px;cursor:pointer;overflow:hidden}
+  .progress .fill{height:100%;width:0%;background:var(--lamp);transition:width .05s linear}
+
+  /* Transport */
+  .transport{display:flex;align-items:center;justify-content:center;gap:10px}
+  .tbtn{
+    background:var(--panel);color:var(--muted-2);border:1px solid var(--line);
+    width:48px;height:48px;border-radius:12px;display:grid;place-items:center;
+    cursor:pointer;transition:.12s;
+  }
+  .tbtn:hover{background:var(--panel-2);color:var(--ink)}
+  .tbtn:active{transform:scale(.94)}
+  .tbtn svg{width:20px;height:20px;fill:currentColor}
+  .play{
+    width:66px;height:66px;border-radius:16px;
+    background:var(--lamp);color:#1a1206;border-color:transparent;
+    box-shadow:0 4px 22px rgba(224,168,78,.28);
+  }
+  .play:hover{background:#ecb75f;color:#1a1206}
+  .play svg{width:26px;height:26px}
+
+  /* Controls panel */
+  .controls{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px;display:flex;flex-direction:column;gap:14px}
+  .row{display:flex;align-items:center;gap:12px}
+  .row .label{font-family:var(--font-mono);font-size:.7rem;letter-spacing:.12em;text-transform:uppercase;color:var(--muted);min-width:74px}
+  .val{font-family:var(--font-mono);font-size:.86rem;color:var(--lamp);min-width:64px;text-align:right}
+  input[type=range]{-webkit-appearance:none;appearance:none;flex:1;height:4px;border-radius:99px;background:var(--panel-2);outline:none}
+  input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:20px;height:20px;border-radius:50%;background:var(--lamp);cursor:pointer;border:3px solid var(--panel)}
+  input[type=range]::-moz-range-thumb{width:18px;height:18px;border-radius:50%;background:var(--lamp);cursor:pointer;border:3px solid var(--panel)}
+
+  .stepper{display:flex;align-items:center;gap:8px;margin-left:auto}
+  .stepper button{width:32px;height:32px;border-radius:9px;background:var(--panel-2);border:1px solid var(--line);color:var(--muted-2);font-size:1.1rem;cursor:pointer;line-height:1}
+  .stepper button:active{transform:scale(.92)}
+  .stepper .n{font-family:var(--font-mono);min-width:20px;text-align:center;color:var(--ink)}
+
+  .toggle{display:flex;align-items:center;gap:10px;cursor:pointer;user-select:none}
+  .toggle input{display:none}
+  .track{width:40px;height:22px;border-radius:99px;background:var(--panel-2);position:relative;transition:.15s;flex:none}
+  .track::after{content:"";position:absolute;top:2px;left:2px;width:18px;height:18px;border-radius:50%;background:var(--muted);transition:.15s}
+  .toggle input:checked + .track{background:var(--lamp-dim)}
+  .toggle input:checked + .track::after{transform:translateX(18px);background:var(--lamp)}
+  .toggle .t-label{font-size:.86rem;color:var(--muted-2)}
+
+  /* Capture */
+  .capture{display:flex;flex-direction:column;gap:12px}
+  .cap-buttons{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  .cbtn{
+    display:flex;align-items:center;justify-content:center;gap:8px;
+    padding:14px;border-radius:12px;font-size:.92rem;font-weight:600;cursor:pointer;
+    border:1px solid var(--line);background:var(--panel);color:var(--ink);transition:.12s;
+  }
+  .cbtn.primary{background:var(--ink);color:#111;border-color:transparent}
+  .cbtn.primary:hover{background:#fff}
+  .cbtn:hover{background:var(--panel-2)}
+  .cbtn:active{transform:scale(.98)}
+  .cbtn svg{width:18px;height:18px;fill:currentColor;flex:none}
+  .cbtn.wide{grid-column:1/-1;background:transparent;color:var(--muted-2);border-style:dashed}
+
+  .paste{display:none;flex-direction:column;gap:8px}
+  .paste.open{display:flex}
+  textarea{
+    width:100%;min-height:110px;resize:vertical;background:var(--stage);color:var(--ink);
+    border:1px solid var(--line);border-radius:10px;padding:12px;font-family:var(--font-read);font-size:.95rem;
+  }
+  textarea:focus{outline:none;border-color:var(--lamp-dim)}
+
+  /* Live camera */
+  .camera{display:none;flex-direction:column;gap:10px}
+  .camera.open{display:flex}
+  video{width:100%;border-radius:12px;background:#000;max-height:52vh;object-fit:cover}
+  .cam-row{display:flex;gap:10px}
+  .cam-row .cbtn{flex:1}
+
+  /* Status */
+  .status{font-family:var(--font-mono);font-size:.78rem;color:var(--muted);min-height:18px;display:flex;align-items:center;gap:8px}
+  .status.err{color:var(--pivot)}
+  .status.busy{color:var(--lamp)}
+  .spin{width:12px;height:12px;border:2px solid var(--line);border-top-color:var(--lamp);border-radius:50%;animation:spin .7s linear infinite;flex:none}
+  @keyframes spin{to{transform:rotate(360deg)}}
+  .hint{font-size:.78rem;color:var(--muted);line-height:1.45}
+
+  @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+</style>
+</head>
+<body>
+<div class="app">
+
+  <header>
+    <span class="wordmark">Streamread</span>
+    <span class="readout" id="readout">— / —</span>
+  </header>
+
+  <div class="stage" id="stage">
+    <div class="focal"></div>
+    <div class="word" id="word" hidden>
+      <span class="before"></span><span class="pivot"></span><span class="after"></span>
+    </div>
+    <div class="prompt" id="prompt">
+      <b>Photograph a page</b> to begin, or paste text below. Words stream one at a time — fix your eyes on the red letter and don't move them.
+    </div>
+  </div>
+
+  <div class="progress" id="progress"><div class="fill" id="fill"></div></div>
+
+  <div class="transport">
+    <button class="tbtn" id="restart" title="Restart" aria-label="Restart">
+      <svg viewBox="0 0 24 24"><path d="M12 5V1L7 6l5 5V7a5 5 0 1 1-5 5H5a7 7 0 1 0 7-7z"/></svg>
+    </button>
+    <button class="tbtn" id="back" title="Back" aria-label="Back 10 words">
+      <svg viewBox="0 0 24 24"><path d="M11 18V6l-8.5 6L11 18zm.5-6l8.5 6V6l-8.5 6z"/></svg>
+    </button>
+    <button class="tbtn play" id="play" title="Play / Pause" aria-label="Play or pause">
+      <svg viewBox="0 0 24 24" id="playIcon"><path d="M8 5v14l11-7z"/></svg>
+    </button>
+    <button class="tbtn" id="fwd" title="Forward" aria-label="Forward 10 words">
+      <svg viewBox="0 0 24 24"><path d="M13 6v12l8.5-6L13 6zm-.5 6L4 6v12l8.5-6z"/></svg>
+    </button>
+    <button class="tbtn" id="clear" title="Clear text" aria-label="Clear">
+      <svg viewBox="0 0 24 24"><path d="M6 19a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>
+    </button>
+  </div>
+
+  <div class="controls">
+    <div class="row">
+      <span class="label">Speed</span>
+      <input type="range" id="wpm" min="100" max="900" step="25" value="350">
+      <span class="val" id="wpmVal">350 wpm</span>
+    </div>
+    <div class="row">
+      <span class="label">Words / flash</span>
+      <div class="stepper">
+        <button id="chunkDown" aria-label="Fewer words">−</button>
+        <span class="n" id="chunkN">1</span>
+        <button id="chunkUp" aria-label="More words">+</button>
+      </div>
+    </div>
+    <label class="toggle">
+      <input type="checkbox" id="pausePunct" checked>
+      <span class="track"></span>
+      <span class="t-label">Pause on punctuation</span>
+    </label>
+  </div>
+
+  <div class="capture">
+    <div class="cap-buttons">
+      <label class="cbtn primary">
+        <svg viewBox="0 0 24 24"><path d="M12 15.2A3.2 3.2 0 1 0 12 8.8a3.2 3.2 0 0 0 0 6.4zM9 2L7.2 4H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2h-3.2L15 2H9zm3 16a5 5 0 1 1 0-10 5 5 0 0 1 0 10z"/></svg>
+        Photograph
+        <input type="file" id="camInput" accept="image/*" capture="environment" hidden>
+      </label>
+      <button class="cbtn" id="liveBtn">
+        <svg viewBox="0 0 24 24"><path d="M17 10.5V7a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-3.5l4 4v-11l-4 4z"/></svg>
+        Live camera
+      </button>
+      <label class="cbtn">
+        <svg viewBox="0 0 24 24"><path d="M19 5v14H5V5h14m0-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2zm-4.86 8.86l-3 3.87L9 13.14 6 17h12l-3.86-5.14z"/></svg>
+        Upload image
+        <input type="file" id="fileInput" accept="image/*" hidden>
+      </label>
+      <button class="cbtn" id="pasteBtn">
+        <svg viewBox="0 0 24 24"><path d="M19 3h-4.18C14.4 1.84 13.3 1 12 1s-2.4.84-2.82 2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2zm-7 0a1 1 0 1 1 0 2 1 1 0 0 1 0-2zm2 14H7v-2h7v2zm3-4H7v-2h10v2zm0-4H7V7h10v2z"/></svg>
+        Paste text
+      </button>
+    </div>
+
+    <div class="camera" id="camera">
+      <video id="video" playsinline muted></video>
+      <div class="cam-row">
+        <button class="cbtn primary" id="snap">Capture &amp; read</button>
+        <button class="cbtn" id="camClose">Close</button>
+      </div>
+    </div>
+
+    <div class="paste" id="paste">
+      <textarea id="pasteArea" placeholder="Paste or type text here…"></textarea>
+      <button class="cbtn primary" id="pasteLoad">Load text</button>
+    </div>
+
+    <div class="status" id="status"></div>
+    <p class="hint" id="hint">OCR runs entirely on your device — nothing is uploaded. First read downloads the engine (~a few MB), then it's cached. Clear, well-lit, straight-on photos read best.</p>
+  </div>
+
+</div>
+
+<script>
+(function(){
+  "use strict";
+  const $ = id => document.getElementById(id);
+
+  // ---- Elements ----
+  const stage=$("stage"), wordEl=$("word"), promptEl=$("prompt"),
+        beforeEl=wordEl.querySelector(".before"), pivotEl=wordEl.querySelector(".pivot"), afterEl=wordEl.querySelector(".after"),
+        fill=$("fill"), progress=$("progress"), readout=$("readout"),
+        playBtn=$("play"), playIcon=$("playIcon"),
+        wpmSlider=$("wpm"), wpmVal=$("wpmVal"),
+        chunkN=$("chunkN"), pausePunct=$("pausePunct"),
+        statusEl=$("status"), video=$("video"), camera=$("camera"),
+        paste=$("paste"), pasteArea=$("pasteArea");
+
+  const ICON_PLAY='<path d="M8 5v14l11-7z"/>';
+  const ICON_PAUSE='<path d="M6 5h4v14H6zM14 5h4v14h-4z"/>';
+
+  // ---- State ----
+  let tokens=[], idx=0, playing=false, timer=null, wpm=350, chunk=1, stream=null;
+
+  // ---- RSVP core ----
+  function pivotIndex(len){ if(len<=1)return 0; if(len<=5)return 1; if(len<=9)return 2; if(len<=13)return 3; return 4; }
+
+  function render(){
+    if(!tokens.length){ wordEl.hidden=true; promptEl.hidden=false; readout.textContent="— / —"; fill.style.width="0%"; return; }
+    promptEl.hidden=true; wordEl.hidden=false;
+    const start = idx >= tokens.length ? Math.max(0, tokens.length - chunk) : idx;
+    const flash = tokens.slice(start, start+chunk).join(" ");
+    const p = pivotIndex(flash.length);
+    beforeEl.textContent = flash.slice(0,p);
+    pivotEl.textContent  = flash[p] || "";
+    afterEl.textContent  = flash.slice(p+1);
+    fill.style.width = Math.min(100,(idx/tokens.length)*100) + "%";
+    const remaining = tokens.length - idx;
+    const mins = remaining / effWpm();
+    readout.textContent = `${Math.min(idx+1,tokens.length)} / ${tokens.length}  ·  ${fmtTime(mins)}`;
+  }
+  function effWpm(){ return wpm; }
+  function fmtTime(mins){ const s=Math.max(0,Math.round(mins*60)); return `${Math.floor(s/60)}:${String(s%60).padStart(2,"0")} left`; }
+
+  function delayFor(){
+    let ms = 60000 / wpm * chunk;
+    if(pausePunct.checked){
+      const last = tokens[Math.min(idx+chunk-1, tokens.length-1)] || "";
+      if(/[.!?…]["')\]]?$/.test(last)) ms *= 2.3;
+      else if(/[,;:—–)]$/.test(last)) ms *= 1.6;
+      if(/\d/.test(last)) ms *= 1.25;
+      if(last.length > 9) ms *= 1.25;
+    }
+    return ms;
+  }
+
+  function step(){
+    render();
+    if(idx >= tokens.length){ pause(); idx=tokens.length; render(); flashDone(); return; }
+    timer = setTimeout(()=>{ idx += chunk; step(); }, delayFor());
+  }
+  function play(){
+    if(!tokens.length) return;
+    if(idx >= tokens.length) idx=0;
+    playing=true; playIcon.innerHTML=ICON_PAUSE; step();
+  }
+  function pause(){ playing=false; playIcon.innerHTML=ICON_PLAY; clearTimeout(timer); }
+  function toggle(){ playing ? pause() : play(); }
+  function seek(n){ pause(); idx=Math.max(0,Math.min(tokens.length, n)); render(); }
+  function flashDone(){ wordEl.hidden=false; promptEl.hidden=true; }
+
+  // ---- Load text ----
+  function cleanText(raw){
+    return raw
+      .replace(/-\s*\n\s*/g,"")     // join hyphenated line breaks
+      .replace(/\s*\n\s*/g," ")     // newlines -> spaces
+      .replace(/\s+/g," ")
+      .trim();
+  }
+  function loadText(raw){
+    const cleaned = cleanText(raw);
+    tokens = cleaned.length ? cleaned.split(" ") : [];
+    idx=0; pause();
+    if(!tokens.length){ setStatus("No readable text found. Try a clearer, brighter, straight-on photo.","err"); render(); return; }
+    setStatus(`Loaded ${tokens.length} words. Press play.`,"");
+    render();
+  }
+
+  // ---- OCR ----
+  let workerPromise=null;
+  function getWorker(){
+    if(typeof Tesseract==="undefined") throw new Error("engine-missing");
+    if(!workerPromise){
+      workerPromise = Tesseract.createWorker("eng", 1, {
+        logger: m => {
+          if(m.status==="recognizing text" && m.progress!=null) setStatus(`Reading… ${Math.round(m.progress*100)}%`,"busy");
+          else if(m.status) setStatus("Preparing OCR engine…","busy");
+        }
+      });
+    }
+    return workerPromise;
+  }
+  async function ocrCanvas(canvas){
+    try{
+      setStatus("Preparing OCR engine…","busy");
+      const worker = await getWorker();
+      const { data } = await worker.recognize(canvas);
+      loadText(data.text || "");
+    }catch(e){
+      if(String(e.message).includes("engine-missing"))
+        setStatus("OCR engine couldn't load (check connection). You can still paste text manually.","err");
+      else setStatus("Couldn't read that image. Try again with better light, or paste text.","err");
+    }
+  }
+
+  function fileToCanvas(file, maxDim=2000){
+    return new Promise((res,rej)=>{
+      const img=new Image();
+      img.onload=()=>{
+        const scale=Math.min(1, maxDim/Math.max(img.width,img.height));
+        const w=Math.round(img.width*scale), h=Math.round(img.height*scale);
+        const c=document.createElement("canvas"); c.width=w; c.height=h;
+        c.getContext("2d").drawImage(img,0,0,w,h);
+        URL.revokeObjectURL(img.src); res(c);
+      };
+      img.onerror=()=>{ rej(new Error("load")); };
+      img.src=URL.createObjectURL(file);
+    });
+  }
+  async function handleFile(file){
+    if(!file) return;
+    try{ const c=await fileToCanvas(file); await ocrCanvas(c); }
+    catch(_){ setStatus("Couldn't open that image file.","err"); }
+  }
+
+  // ---- Live camera ----
+  async function startCamera(){
+    try{
+      stream = await navigator.mediaDevices.getUserMedia({ video:{ facingMode:{ideal:"environment"} }, audio:false });
+      video.srcObject=stream; await video.play();
+      camera.classList.add("open"); setStatus("Frame the page, then capture.","");
+    }catch(e){
+      camera.classList.remove("open");
+      setStatus("Camera unavailable — needs an https page and permission. Use Photograph or Upload instead.","err");
+    }
+  }
+  function stopCamera(){
+    if(stream){ stream.getTracks().forEach(t=>t.stop()); stream=null; }
+    camera.classList.remove("open");
+  }
+  async function snap(){
+    if(!stream) return;
+    const c=document.createElement("canvas");
+    c.width=video.videoWidth; c.height=video.videoHeight;
+    c.getContext("2d").drawImage(video,0,0);
+    stopCamera();
+    // downscale via same path
+    const scale=Math.min(1, 2000/Math.max(c.width,c.height));
+    if(scale<1){ const d=document.createElement("canvas"); d.width=Math.round(c.width*scale); d.height=Math.round(c.height*scale); d.getContext("2d").drawImage(c,0,0,d.width,d.height); await ocrCanvas(d); }
+    else await ocrCanvas(c);
+  }
+
+  function setStatus(msg,kind){ statusEl.textContent=msg; statusEl.className="status"+(kind?(" "+kind):""); if(kind==="busy"){ statusEl.insertAdjacentHTML("afterbegin",'<span class="spin"></span>'); } }
+
+  // ---- Events ----
+  playBtn.onclick=toggle;
+  $("restart").onclick=()=>seek(0);
+  $("back").onclick=()=>seek(idx-10);
+  $("fwd").onclick=()=>seek(idx+10);
+  $("clear").onclick=()=>{ tokens=[]; idx=0; pause(); render(); setStatus("",""); };
+
+  progress.onclick=e=>{ if(!tokens.length)return; const r=progress.getBoundingClientRect(); seek(Math.round(((e.clientX-r.left)/r.width)*tokens.length)); };
+
+  wpmSlider.oninput=e=>{ wpm=+e.target.value; wpmVal.textContent=wpm+" wpm"; if(tokens.length)render(); };
+  $("chunkUp").onclick=()=>{ chunk=Math.min(3,chunk+1); chunkN.textContent=chunk; render(); };
+  $("chunkDown").onclick=()=>{ chunk=Math.max(1,chunk-1); chunkN.textContent=chunk; render(); };
+
+  $("camInput").onchange=e=>handleFile(e.target.files[0]);
+  $("fileInput").onchange=e=>handleFile(e.target.files[0]);
+  $("liveBtn").onclick=startCamera;
+  $("snap").onclick=snap;
+  $("camClose").onclick=()=>{ stopCamera(); setStatus("",""); };
+
+  $("pasteBtn").onclick=()=>paste.classList.toggle("open");
+  $("pasteLoad").onclick=()=>{ if(pasteArea.value.trim()){ loadText(pasteArea.value); paste.classList.remove("open"); } };
+
+  // Keyboard (desktop)
+  document.addEventListener("keydown",e=>{
+    if(e.target.tagName==="TEXTAREA") return;
+    if(e.code==="Space"){ e.preventDefault(); toggle(); }
+    else if(e.code==="ArrowLeft") seek(idx-10);
+    else if(e.code==="ArrowRight") seek(idx+10);
+    else if(e.code==="ArrowUp"){ e.preventDefault(); wpmSlider.value=Math.min(900,wpm+25); wpmSlider.oninput({target:wpmSlider}); }
+    else if(e.code==="ArrowDown"){ e.preventDefault(); wpmSlider.value=Math.max(100,wpm-25); wpmSlider.oninput({target:wpmSlider}); }
+  });
+
+  render();
+})();
+</script>
+</body>
+</html>
